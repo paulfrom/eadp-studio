@@ -6,24 +6,25 @@ import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FsTarget, FsVersion } from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-workspace'
 import type { RequirementDocument, RequirementEntry } from '@eadp/contracts/files'
-import { checkPathNames, MutationQueue } from '@eadp/contracts'
+import { CERTIFICATE_FILE, checkPathSegments, DIST_OUTPUT_SEGMENT, linkedSegment, MutationQueue, NODE_MODULES_SEGMENT } from '@eadp/contracts'
 
 class FileBoundaryError extends Error {
   constructor(message: string, readonly code: 'INVALID_PATH' | 'PROJECT_NOT_FOUND') { super(message) }
 }
 
 const MAX_BYTES = 2 * 1024 * 1024
-const SENSITIVE = /^(?:\.env(?:\..*)?|\.git|node_modules|dist|\.umi.*)$|\.(?:pem|key|pfx|p12)$/iu
 
 /** Reject ambiguous names before resolving them against the Workspace. */
 function parts(relativePath: string): string[] {
-  const checked = checkPathNames(relativePath, { maxPathLength: 1024, maxNameLength: 120 })
+  const checked = checkPathSegments(relativePath, {
+    maxPathLength: 1024,
+    maxNameLength: 120,
+    rejectDotSegments: true,
+    sensitiveSegment: name => NODE_MODULES_SEGMENT.test(name) || DIST_OUTPUT_SEGMENT.test(name) || CERTIFICATE_FILE.test(name),
+  })
   if (!checked.ok) {
     const shape = checked.reason === 'invalid-path' || checked.reason === 'backslash'
     throw new FileBoundaryError(shape ? '文件路径无效。' : '文件名包含保留名称、敏感路径或非法字符。', 'INVALID_PATH')
-  }
-  if (checked.names.some(name => name.startsWith('.') || SENSITIVE.test(name))) {
-    throw new FileBoundaryError('文件名包含保留名称、敏感路径或非法字符。', 'INVALID_PATH')
   }
   return checked.names
 }
@@ -58,12 +59,7 @@ export class RequirementFiles {
   /** Rejects linked path components before ctx.fs canonical containment checks. */
   async target(root: string, relativePath: string): Promise<FsTarget> {
     const names = parts(relativePath)
-    let current = root
-    for (const name of names) {
-      current = path.join(current, name)
-      try { if ((await lstat(current)).isSymbolicLink()) throw new FsError('需求路径不允许符号链接。', 'FS_SANDBOX_DENIED') }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-    }
+    if (await linkedSegment(root, names, lstat, path.join) !== null) throw new FsError('需求路径不允许符号链接。', 'FS_SANDBOX_DENIED')
     const parent = await this.ctx.fs.resolve(root)
     const target = await this.ctx.fs.resolve(relativePath, { cwd: root })
     if (!this.ctx.fs.contains(parent, target)) throw new FsError('文件路径超出当前项目。', 'FS_SANDBOX_DENIED')

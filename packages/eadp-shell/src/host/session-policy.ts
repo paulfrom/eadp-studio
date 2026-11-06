@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { FsError, type FsTarget } from '@deepseek-ai/dsh-fs'
-import { checkPathNames } from '@eadp/contracts'
+import { BUILD_OUTPUT_SEGMENTS, CERTIFICATE_FILE, checkPathNames, DIST_OUTPUT_SEGMENT, NODE_MODULES_SEGMENT, resolveFuture } from '@eadp/contracts'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { ActiveDocuments } from './active-document.ts'
@@ -78,7 +78,7 @@ export class SessionPolicies {
         if (realpathSync.native(this.ctx.workingDirectory.get(agent.session)) !== root) return '会话当前工作目录已变化，请先通过原生目录操作恢复项目根目录。'
         const checked = checkPathNames(raw.replaceAll('\\', '/'))
         if (!checked.ok || path.win32.isAbsolute(raw) || path.posix.isAbsolute(raw) || checked.names.length < 2 || checked.names[0] !== '原型') return '写入路径必须是原型/下明确的相对文件路径。'
-        if (!prototypeTarget(root, resolveFuture(path.resolve(root, raw)))) return '只能修改原型源文件，不能写需求、背景、依赖、敏感文件或保护目录。'
+        if (!prototypeTarget(root, resolveFuture(path.resolve(root, raw), realpathSync.native, path))) return '只能修改原型源文件，不能写需求、背景、依赖、敏感文件或保护目录。'
       }
     } catch { return '文件路径不可访问，或其真实目录已变化。' }
     return undefined
@@ -87,32 +87,19 @@ export class SessionPolicies {
   private resolvedWrite(agent: Agent, projectId: WorkspaceId | undefined, root: string | undefined, target: FsTarget, actor: object | undefined): void {
     if ((actor as { agent?: unknown } | undefined)?.agent !== agent) return
     if (!projectId || !root || this.ctx.workspaceRegistry.get(projectId)?.path !== root || agent.session.header.agentPreset !== 'eadp-prototype'
-      || !prototypeTarget(root, resolveFuture(this.ctx.fs.processPath(target)))) throw new FsError('实际文件目标不在当前项目可写的原型源文件范围内。', 'FS_SANDBOX_DENIED')
+      || !prototypeTarget(root, resolveFuture(this.ctx.fs.processPath(target), realpathSync.native, path))) throw new FsError('实际文件目标不在当前项目可写的原型源文件范围内。', 'FS_SANDBOX_DENIED')
   }
 }
 
 function inside(relative: string): boolean { return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) }
 function sensitive(name: string): boolean {
   const lower = name.toLowerCase()
-  return ['.git', '.npmrc', '.netrc', '.ssh', '.aws', '.azure'].includes(lower) || lower.startsWith('.yarnrc') || (lower.startsWith('.env') && lower !== '.env.example') || /\.(pem|key|pfx|p12)$/i.test(name)
+  return ['.git', '.npmrc', '.netrc', '.ssh', '.aws', '.azure'].includes(lower) || lower.startsWith('.yarnrc') || (lower.startsWith('.env') && lower !== '.env.example') || CERTIFICATE_FILE.test(name)
 }
+/** Guard extras beyond sensitive(): Umi output and dependency caches. */
+const GUARD_HIDDEN = /^(?:\.umi.*|\.cache|\.pnpm-store)$/iu
 function prototypeTarget(root: string, target: string): boolean {
   const relative = path.relative(root, target), parts = relative.split(path.sep)
-  return inside(relative) && parts[0] === '原型' && parts.length > 1 && !parts.some(name => {
-    const lower = name.toLowerCase()
-    return sensitive(name) || lower === 'node_modules' || lower === 'dist' || lower === 'build' || lower === 'coverage' || lower.startsWith('.umi') || lower === '.cache' || lower === '.pnpm-store'
-  })
-}
-/** Resolve missing suffixes through their deepest existing ancestor without inventing a path authority. */
-function resolveFuture(target: string): string {
-  const suffix: string[] = []
-  let current = target
-  while (true) {
-    try { return path.join(realpathSync.native(current), ...suffix) } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      const parent = path.dirname(current)
-      if (parent === current) throw error
-      suffix.unshift(path.basename(current)); current = parent
-    }
-  }
+  return inside(relative) && parts[0] === '原型' && parts.length > 1 && !parts.some(name =>
+    sensitive(name) || NODE_MODULES_SEGMENT.test(name) || DIST_OUTPUT_SEGMENT.test(name) || BUILD_OUTPUT_SEGMENTS.test(name) || GUARD_HIDDEN.test(name))
 }

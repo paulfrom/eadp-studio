@@ -4,19 +4,25 @@ import type { Context } from '@deepseek-ai/cordis'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
-import { checkPathNames } from '@eadp/contracts'
+import { BUILD_OUTPUT_SEGMENTS, CERTIFICATE_FILE, checkPathSegments, DIST_OUTPUT_SEGMENT, linkedSegment, NODE_MODULES_SEGMENT } from '@eadp/contracts'
 
-const HIDDEN = /^(?:node_modules|\.git|\.umi.*|dist|build|coverage|logs|cache|\.logs|\.eslintcache|\.stylelintcache|\.parcel-cache|\.DS_Store|\.cache|\.next|\.turbo|\.pnpm-store|\.env.*|\.npmrc|\.yarnrc.*)$|\.(?:pem|key|pfx|p12|log|tsbuildinfo)$/iu
+/** Prototype-local hidden names; the shared presets supply the rest. */
+const HIDDEN_EXTRA = /^(?:\.git|\.umi.*|logs|cache|\.logs|\.eslintcache|\.stylelintcache|\.parcel-cache|\.DS_Store|\.cache|\.next|\.turbo|\.pnpm-store|\.env.*|\.npmrc|\.yarnrc.*)$|\.(?:log|tsbuildinfo)$/iu
+/** Hidden-like names the trusted prototype template is allowed to ship. */
+const TRUSTED_TEMPLATE_SEGMENTS = new Set(['.env.example', '.npmrc'])
 
 /** Shared validation for the read-only browser and trusted local execution directory. */
 export function prototypeParts(value: string, allowEmpty = false, trustedTemplate = false): string[] {
-  const checked = checkPathNames(value, { maxPathLength: 2048, maxNameLength: 255, allowEmpty })
+  const checked = checkPathSegments(value, {
+    maxPathLength: 2048,
+    maxNameLength: 255,
+    allowEmpty,
+    sensitiveSegment: name => HIDDEN_EXTRA.test(name) || NODE_MODULES_SEGMENT.test(name) || DIST_OUTPUT_SEGMENT.test(name) || BUILD_OUTPUT_SEGMENTS.test(name) || CERTIFICATE_FILE.test(name),
+    sensitiveAllow: trustedTemplate ? TRUSTED_TEMPLATE_SEGMENTS : undefined,
+  })
   if (!checked.ok) {
     const shape = checked.reason === 'invalid-path' || checked.reason === 'backslash'
     throw new FsError(shape ? '原型路径无效。' : '原型路径包含敏感或非法名称。', 'FS_SANDBOX_DENIED')
-  }
-  if (checked.names.some(name => HIDDEN.test(name) && !(trustedTemplate && (name === '.env.example' || name === '.npmrc')))) {
-    throw new FsError('原型路径包含敏感或非法名称。', 'FS_SANDBOX_DENIED')
   }
   return checked.names
 }
@@ -34,12 +40,7 @@ export class PrototypeBoundary {
   async target(workspaceId: string, relativePath: string, trustedTemplate = false): Promise<FsTarget> {
     const root = await this.root(workspaceId)
     const names = ['原型', ...prototypeParts(relativePath, true, trustedTemplate)]
-    let current = root
-    for (const name of names) {
-      current = path.join(current, name)
-      const info = await lstat(current).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error })
-      if (info?.isSymbolicLink()) throw new FsError('原型路径不允许符号链接。', 'FS_SANDBOX_DENIED')
-    }
+    if (await linkedSegment(root, names, lstat, path.join) !== null) throw new FsError('原型路径不允许符号链接。', 'FS_SANDBOX_DENIED')
     const workspace = await this.ctx.fs.resolve(root)
     const prototype = await this.ctx.fs.resolve('原型', { cwd: root })
     const target = await this.ctx.fs.resolve(names.join('/'), { cwd: root })
