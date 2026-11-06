@@ -60,3 +60,7 @@
 固定 rc.2 `packages/subprocess/subprocess/src/types.ts:169-196` 的普通 `SubprocessHandle` 只提供流、done、terminate 与 waitForExit，不公开 PID 或 OS 启动时间；`:257-260` 的 PID 属于 terminal handle，不能移用于普通后台原型进程。正常运行/停止可使用同一个官方 handle 管理范围；但持久化 pid+启动时间并在重启后安全辨认/停止孤儿的设计缺少公开身份/重新关联接口，标记 blocked-upstream。
 
 当前绕过：无。不读取 provider 私有对象、不从端口猜 PID、不接管未知进程；不伪造运行记录。需要上游公开受管进程身份和可核验的恢复/终止协议。该缺口与桌面退出协调一并保留为未实现、未验证的能力，不以正常 handle 的静态类型通过冒充。
+
+## 架构评审否决记录（非上游缺口）
+
+2026-11-06 架构评审候选 4「三个 client 侧微 client 收敛进单一 workbench seam」否决：cordis slot 机制可能要求每能力独立 service id，硬合并有与官方 dual-face 契约冲突的风险，且收益偏审美级。未来评审勿重提；如上游公开能力聚合接口可重评。
