@@ -170,12 +170,12 @@ export async function withDesktopLock(buildRoot, action) {
   }
 }
 
-const WORKBENCH_PACKAGES = ['eadp-contracts', 'eadp-shell', 'eadp-requirements', 'eadp-prototype', 'eadp-knowledge']
+const WORKBENCH_PACKAGES = ['eadp-contracts', 'eadp-proposals', 'eadp-shell', 'eadp-requirements', 'eadp-prototype', 'eadp-knowledge']
 const PRODUCT_DEPENDENCIES = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', ...WORKBENCH_PACKAGES.map(name => `packages/${name}/package.json`)]
 const PRODUCT_INPUTS = [
   ...PRODUCT_DEPENDENCIES, 'scripts/dev-desktop.mjs', 'scripts/fetch-dsh.mjs',
   'apps/desktop-distribution/release.lock.json', 'apps/desktop-distribution/build',
-  ...WORKBENCH_PACKAGES.flatMap(name => [`packages/${name}/src`, ...(name === 'eadp-contracts' ? [] : [`packages/${name}/build`, `packages/${name}/cordis.patch.yml`])]),
+  ...WORKBENCH_PACKAGES.flatMap(name => [`packages/${name}/src`, ...(name === 'eadp-contracts' || name === 'eadp-proposals' ? [] : [`packages/${name}/build`, `packages/${name}/cordis.patch.yml`])]),
   'packages/eadp-prototype/assets/prototype-template.manifest.json', 'packages/eadp-knowledge/resources/builtin',
 ]
 const BUILT_OUTPUTS = ['apps/desktop/lib', 'apps/desktop-host/lib', 'apps/cli/lib', 'apps/web/dist', ...WORKBENCH_PACKAGES.map(name => `packages/eadp/${name}/lib`)]

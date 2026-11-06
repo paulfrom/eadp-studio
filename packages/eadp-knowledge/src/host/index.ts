@@ -2,10 +2,18 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-tools'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { KnowledgeCatalog, KnowledgeDraft, KnowledgePackId, KnowledgeProposal, KnowledgeRead, KnowledgeSearchResult } from '@eadp/contracts/knowledge'
+import type { KnowledgeCatalog, KnowledgeDraft, KnowledgeErrorCode, KnowledgePackId, KnowledgeProposal, KnowledgeRead, KnowledgeSearchResult } from '@eadp/contracts/knowledge'
 import { failureMessage, isRemoteCancellation } from '@eadp/contracts'
+import { ProposalError } from '@eadp/proposals'
+import type { ProposalErrorCode } from '@eadp/proposals'
 import { KnowledgeStore, KnowledgeError } from './store.ts'
 import { KnowledgeProposals } from './proposals.ts'
+
+/** 提案编排错误到知识远程错误码的固定映射。 */
+const proposalCodes: Record<ProposalErrorCode, KnowledgeErrorCode> = {
+  NOT_FOUND: 'NOT_FOUND', STALE_VERSION: 'VERSION_MISMATCH', NOT_OBSERVED: 'VERSION_MISMATCH',
+  SANDBOX_DENIED: 'INVALID_ARGUMENT', TOO_LARGE: 'INVALID_ARGUMENT', INVALID_ARGUMENT: 'INVALID_ARGUMENT', UNAVAILABLE: 'UNAVAILABLE',
+}
 export const name = 'eadp-knowledge'
 export const inject = ['typert', 'agents', 'tools']
 /** 向可信界面提供本地知识操作，不向 Agent 暴露直接写入能力。 */
@@ -35,7 +43,7 @@ export class KnowledgeService extends TypertRemoteService {
       if (isRemoteCancellation(error))
         throw new RemoteError('gateway/cancelled', '知识操作已取消。', {})
       throw new RemoteError('eadp/knowledge', failureMessage(error, '知识操作失败。'), {
-        code: error instanceof KnowledgeError ? error.code : 'UNAVAILABLE'
+        code: error instanceof KnowledgeError ? error.code : error instanceof ProposalError ? proposalCodes[error.code] : 'UNAVAILABLE'
       })
     }
   }

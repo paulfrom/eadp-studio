@@ -12,22 +12,26 @@ pnpm build:plugins
 pnpm build:desktop
 ```
 
-- `pnpm build:plugins` 调用 `prepare-workbench.mjs`：校验固定源码，装配 `eadp-contracts`、`eadp-shell`、`eadp-requirements`、`eadp-prototype`、`eadp-knowledge`，依次完成 Host 编译、官方 Typert 生成、Client 编译、各包 `tsc --noEmit`、插件打包和产物回执校验。五个 tarball 写入 `.local/build/packed-workbench/`。
+- `pnpm build:plugins` 调用 `prepare-workbench.mjs`：校验固定源码，装配 `eadp-contracts`、`eadp-proposals`、`eadp-shell`、`eadp-requirements`、`eadp-prototype`、`eadp-knowledge`，依次完成 Host 编译、官方 Typert 生成、Client 编译、各包 `tsc --noEmit`、插件打包和产物回执校验。六个 tarball 写入 `.local/build/packed-workbench/`。
 - `pnpm build:desktop` 仅支持原生 Windows x64。它复用同一装配入口，运行官方打包预检和 NSIS 流程，将 `packed-workbench` 作为额外包输入，产出未签名安装包及 SHA-256 回执。不安装、不启动桌面，不执行模型或原型验收。
-- `node apps/desktop-distribution/build/verify-workbench-distribution.mjs <dsh-resource-directory> <runtime/eadp-tools-directory>` 校验解包后的五包回执、生产依赖解析、模板/知识资源和完整 Node/pnpm 文件清单。
+- `node apps/desktop-distribution/build/verify-workbench-distribution.mjs <dsh-resource-directory> <runtime/eadp-tools-directory>` 校验解包后的六包回执、生产依赖解析、模板/知识资源和完整 Node/pnpm 文件清单。
 - `pnpm dev:desktop --prepare` 是 Windows 开发准备入口；本重构的静态门禁不执行该命令，也不启动 Electron。
 
 构建锁防止并发装配相互覆盖。依赖升级脚本在固定源码变化后删除 `local-workbench-dsh` 与 `packed-workbench`，并把验收状态重置为未通过。静态构建成功不代表桌面验收或生产就绪。
 
 ## 插件与资源装配
 
-`workbench-edits.mjs` 将 `@eadp/shell`、`@eadp/requirements`、`@eadp/prototype`、`@eadp/knowledge` 加入 CLI 生产依赖和 shipped profile；`@eadp/contracts` 随四个插件的依赖闭包进入安装结果。`cordis.patch.yml` 显式声明各插件的 service 与 slot 依赖。
+`workbench-edits.mjs` 将 `@eadp/shell`、`@eadp/requirements`、`@eadp/prototype`、`@eadp/knowledge` 加入 CLI 生产依赖和 shipped profile；`@eadp/contracts`、`@eadp/proposals` 随四个插件的依赖闭包进入安装结果。`cordis.patch.yml` 显式声明各插件的 service 与 slot 依赖。
 
 原型模板唯一维护位置是 `packages/eadp-prototype/assets/prototype-template/`。装配只复制 manifest 允许且 SHA-256 匹配的文件。npm 打包同时使用 `assets/prototype-template.tar.gz` 保留 `.npmrc`、`.gitignore` 等名称；官方 `prepare:dsh` 阶段解包并拒绝额外成员、链接、逃逸路径和回执不符。
 
 内置知识只从 `packages/eadp-knowledge/resources/builtin/` 的 manifest、`SOURCES.md` 和已登记卡片装配。用户知识库位于本机应用数据目录，不进入发行负载。
 
-`workbench-payload.mjs` 对五个包记录当前维护源码摘要和实际输出哈希到各自的 `workbench-build.json`。缺文件、空产物、旧源码回执或哈希变化均失败。
+`workbench-payload.mjs` 对六个包记录当前维护源码摘要和实际输出哈希到各自的 `workbench-build.json`。缺文件、空产物、旧源码回执或哈希变化均失败。
+
+## Host-only 共享库
+
+`@eadp/proposals`（`eadp-proposals`）是需求与知识共用的提案编排库：纯 Host、无 client 面、无 `cordis.patch.yml` 与 typert 产物，不参与装配树的 client 编译。`prepare-workbench.mjs` 的 host-only 分支负责装配：重写 `exports`/`files` 指向 `lib`，生成单面 `tsconfig.json` 与简单 `tsdown.config.ts`，并把该包纳入 `tsc -b` Host 编译、`tsc --noEmit`、tsdown 打包、`workbench-build.json` 回执与最终产物校验；它作为 `@eadp/requirements`、`@eadp/knowledge` 的生产依赖进入安装闭包。
 
 ## 保留的锚定编辑
 
@@ -47,7 +51,7 @@ pnpm build:desktop
 | `studio-packaging-edits.mjs` | `package-target.ts` 的 `build:official` 与 macOS 并发参数锚点 | 使用官方 artifact 范围构建，并在 Windows 使用有界并发打包 |
 | `studio-packaging-edits.mjs` | `desktop-build-commit.mjs` 的 packaged commit 环境锚点 | 让 Client 与桌面回执使用同一产品 Git 快照 |
 | `studio-packaging-edits.mjs` | `prepare-package-set.ts` 的 tarball `package.json` 读取锚点 | 用相对 tarball 名称避免 GNU tar 将 Windows 盘符解释为远程主机 |
-| `workbench-edits.mjs` | `prepare-package-set.ts` 的 path 导入和默认 inputs 锚点 | 接收内部设置的 `DSH_DESKTOP_PACKED_EXTRA` 五包 tarball 目录 |
+| `workbench-edits.mjs` | `prepare-package-set.ts` 的 path 导入和默认 inputs 锚点 | 接收内部设置的 `DSH_DESKTOP_PACKED_EXTRA` 六包 tarball 目录 |
 | `studio-typert-edits.mjs` | `packages/typert/generator/src/workspace.ts` 的 WorkspaceAnalyzer `.analyze()` 锚点 | 使用固定上游已有的 `analyzeInBatches()` 限制反射内存 |
 | `model-selection-edits.mjs` | `agent/src/model-selection.ts`、`agent/src/runtime-types.ts`、`agent-loop/src/agent.ts` 的模型通知与 pre-step 类型/调用锚点 | 共享模型切换通知监听，并把最终 prompt assembly 传到通知处理 |
 | `primary-runtime-edits.mjs` | `scripts/primary-runtime/prepare.ts` 的导入、staging、资源准备和函数注释锚点 | 对完整 primary-runtime 负载做哈希后复用；缺失或损坏仍从锁定归档重建 |

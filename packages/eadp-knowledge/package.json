@@ -51,7 +51,8 @@
     "resources/builtin"
   ],
   "dependencies": {
-    "@eadp/contracts": "workspace:*"
+    "@eadp/contracts": "workspace:*",
+    "@eadp/proposals": "workspace:*"
   },
   "devDependencies": {
     "react": "^18.2.0",

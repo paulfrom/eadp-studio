@@ -157,7 +157,7 @@ export function RequirementsPanel({ projectId, active, api, editors, setActiveDo
       if (!isCurrent(current)) return
     } else if (form === 'remove' && selected) {
       assertClean()
-      await api.remove(projectId, selected.path)
+      await api.removeFile(projectId, selected.path)
       if (!isCurrent(current)) return
       assertClean()
       editors.forget(key(selected.path)); setSelection(undefined)

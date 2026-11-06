@@ -1,0 +1,14 @@
+{
+  "name": "@eadp/proposals",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "提案编排共享库",
+  "exports": {
+    ".": "./src/host/index.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@eadp/contracts": "workspace:*"
+  }
+}

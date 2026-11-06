@@ -5,7 +5,7 @@ import { readFile, readdir, lstat, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createPrototypeTemplateArchive } from './prototype-template-archive.mjs'
 
-export const WORKBENCH_PACKAGES = ['eadp-contracts', 'eadp-shell', 'eadp-requirements', 'eadp-prototype', 'eadp-knowledge']
+export const WORKBENCH_PACKAGES = ['eadp-contracts', 'eadp-proposals', 'eadp-shell', 'eadp-requirements', 'eadp-prototype', 'eadp-knowledge']
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const json = async filename => JSON.parse(await readFile(filename, 'utf8'))
 const exists = async filename => stat(filename).then(() => true, error => {
@@ -70,7 +70,7 @@ export async function workbenchSourceDigest(repo) {
         for (const file of await inventory(path.join(repo, directory, child))) await add(`${directory}/${child}/${file.path}`)
       }
     }
-    if (name !== 'eadp-contracts') await add(`${directory}/cordis.patch.yml`)
+    if (name !== 'eadp-contracts' && name !== 'eadp-proposals') await add(`${directory}/cordis.patch.yml`)
   }
   await add('packages/eadp-prototype/assets/prototype-template.manifest.json')
   for (const filename of await templateEntries(repo)) await add(`packages/eadp-prototype/assets/prototype-template/${filename}`)
@@ -79,7 +79,7 @@ export async function workbenchSourceDigest(repo) {
 }
 
 async function verifyWorkbenchPackageFiles(packageRoot, name) {
-  const artifacts = name === 'eadp-contracts'
+  const artifacts = name === 'eadp-contracts' || name === 'eadp-proposals'
     ? ['lib/index.js']
     : ['lib/index.js', 'lib/client.js', 'lib/typert.host.js', 'lib/typert.remote-client.js']
   for (const filename of artifacts) {
@@ -112,7 +112,7 @@ export async function recordWorkbenchBuild(tree, repo) {
     await verifyWorkbenchPackageFiles(packageRoot, name)
     const files = []
     const libraryFiles = (await inventory(path.join(packageRoot, 'lib'))).filter(file => {
-      if (name === 'eadp-contracts') return file.path === 'index.js' || /^types\/.*\.(?:d\.ts|js)(?:\.map)?$/.test(file.path)
+      if (name === 'eadp-contracts' || name === 'eadp-proposals') return file.path === 'index.js' || /^types\/.*\.(?:d\.ts|js)(?:\.map)?$/.test(file.path)
       return ['index.js', 'client.js', 'typert.host.js', 'typert.host.d.ts', 'typert.remote-client.js', 'typert.remote-client.d.ts'].includes(file.path) || /^types\/.*\.(?:d\.ts|js)$/.test(file.path)
     })
     files.push(...libraryFiles.map(file => ({ ...file, path: `lib/${file.path}` })))
@@ -120,7 +120,7 @@ export async function recordWorkbenchBuild(tree, repo) {
       if (!await exists(path.join(packageRoot, directory))) continue
       files.push(...(await inventory(path.join(packageRoot, directory))).map(file => ({ ...file, path: `${directory}/${file.path}` })))
     }
-    if (name !== 'eadp-contracts') {
+    if (name !== 'eadp-contracts' && name !== 'eadp-proposals') {
       const bytes = await readFile(path.join(packageRoot, 'cordis.patch.yml'))
       files.push({ path: 'cordis.patch.yml', bytes: bytes.length, sha256: hash(bytes) })
     }

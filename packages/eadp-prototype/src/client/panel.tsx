@@ -90,7 +90,7 @@ function ProjectPanel({ projectId, active, api, t }: PrototypeProps) {
         {model.runtime.stale && <p className={css.error}>{t('stale')}</p>}
         <div className={css.actions}>
           {empty && <button disabled={model.busy || !!executing || installing} onClick={() => { void model.act('createProject') }}>{t('create')}</button>}
-          <button disabled={model.busy || !root?.exists || !!empty || !!executing || installing} onClick={() => { void model.act('install') }}>{t('install')}</button>
+          <button disabled={model.busy || !root?.exists || !!empty || !!executing || installing} onClick={() => { void model.act('installDependencies') }}>{t('install')}</button>
           <button disabled={model.busy || !root?.exists || !!empty || !!executing || installing} onClick={() => { void model.act('start') }}>{t('start')}</button>
           <button disabled={model.busy || !state || (state.status === 'stopped' && !installing)} onClick={() => { void model.act('stop') }}>{t('stop')}</button>
           <button disabled={model.busy || opening || model.runtime.stale || state?.status !== 'running'} onClick={() => { void open() }}>{t('open')}</button>

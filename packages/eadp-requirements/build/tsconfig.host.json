@@ -16,6 +16,9 @@
       "path": "../eadp-contracts"
     },
     {
+      "path": "../eadp-proposals"
+    },
+    {
       "path": "../../fs/fs"
     },
     {

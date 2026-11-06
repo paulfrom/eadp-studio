@@ -56,7 +56,7 @@ export class RequirementsService extends TypertRemoteService {
   }
 
   @Remote
-  async remove(projectId: string, relativePath: string): Promise<void> {
+  async removeFile(projectId: string, relativePath: string): Promise<void> {
     await this.run(() => this.files.mutate(projectId, () => this.files.remove(projectId, relativePath)))
   }
 
@@ -102,6 +102,8 @@ export class RequirementsService extends TypertRemoteService {
         FS_STALE_VERSION: 'STALE_VERSION', FS_SANDBOX_DENIED: 'OUTSIDE_PROJECT', FS_PERMISSION_DENIED: 'PERMISSION_DENIED',
         EACCES: 'PERMISSION_DENIED', EPERM: 'PERMISSION_DENIED', FS_TOO_LARGE: 'TOO_LARGE', FS_NOT_TEXT: 'NOT_TEXT',
         FS_NOT_DIRECTORY: 'INVALID_PATH', FS_NOT_REGULAR_FILE: 'INVALID_PATH', ENOTDIR: 'INVALID_PATH', EINVAL: 'INVALID_PATH',
+        NOT_FOUND: 'NOT_FOUND', STALE_VERSION: 'STALE_VERSION', NOT_OBSERVED: 'EXISTS', SANDBOX_DENIED: 'OUTSIDE_PROJECT',
+        TOO_LARGE: 'TOO_LARGE', INVALID_ARGUMENT: 'NOT_TEXT', UNAVAILABLE: 'TOO_LARGE',
       }
       throw new RemoteError('eadp/file', failureMessage(error, '文件操作失败。'), { code: mapFailureCode(error, codes, 'IO_ERROR') })
     }

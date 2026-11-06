@@ -36,6 +36,9 @@ importers:
       '@eadp/contracts':
         specifier: workspace:*
         version: link:../eadp-contracts
+      '@eadp/proposals':
+        specifier: workspace:*
+        version: link:../eadp-proposals
     devDependencies:
       '@types/react':
         specifier: ~18.3.1
@@ -43,6 +46,12 @@ importers:
       react:
         specifier: ^18.2.0
         version: 18.3.1
+
+  packages/eadp-proposals:
+    dependencies:
+      '@eadp/contracts':
+        specifier: workspace:*
+        version: link:../eadp-contracts
 
   packages/eadp-prototype:
     dependencies:
@@ -62,6 +71,9 @@ importers:
       '@eadp/contracts':
         specifier: workspace:*
         version: link:../eadp-contracts
+      '@eadp/proposals':
+        specifier: workspace:*
+        version: link:../eadp-proposals
     devDependencies:
       '@types/react':
         specifier: ~18.3.1

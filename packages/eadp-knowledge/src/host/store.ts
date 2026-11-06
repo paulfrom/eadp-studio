@@ -5,6 +5,7 @@ import { join, dirname, parse, relative as pathRelative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { KnowledgePackId, KnowledgeDraft, KnowledgeCatalog, KnowledgeRead, KnowledgeSearchResult, KnowledgeErrorCode } from '@eadp/contracts/knowledge'
+import { MutationQueue } from '@eadp/contracts'
 export class KnowledgeError extends Error {
   constructor(public code: KnowledgeErrorCode, message: string) {
     super(message)
@@ -55,15 +56,13 @@ export function validateDraft(draft: KnowledgeDraft): void {
 export class KnowledgeStore {
   constructor(private readonly diagnostic: (message: string) => void) {
   }
-  private tail: Promise<unknown> = Promise.resolve()
+  private readonly mutations = new MutationQueue()
   private roots = {
     builtin: fileURLToPath(new URL('../resources/builtin/', import.meta.url)), user: join(resolveDshHome(), 'knowledge')
   }
+  /** Serializes user-pack mutations; a failed mutation never blocks the next one. */
   mutate<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.tail.then(operation)
-    this.tail = next.catch(() => {
-    })
-    return next
+    return this.mutations.run('user', operation)
   }
   private async safe(pack: KnowledgePackId, relative: string): Promise<string> {
     if (!['builtin', 'user'].includes(pack) || !/^(manifest\.json|cards\/[a-zA-Z0-9_.-]+\.md)$/.test(relative))

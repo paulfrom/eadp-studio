@@ -89,7 +89,7 @@ export function usePrototype(projectId: string, active: boolean, api: PrototypeA
     return () => { disposed = true; clearTimeout(timer) }
   }, [active, current, diagnostics, observe])
 
-  const act = async (action: 'createProject' | 'install' | 'start' | 'stop', target = projectId) => {
+  const act = async (action: 'createProject' | 'installDependencies' | 'start' | 'stop', target = projectId) => {
     if (operation.current) return
     const token = epoch.current
     operation.current = true; observation.current += 1; setBusy(true); setError('')
