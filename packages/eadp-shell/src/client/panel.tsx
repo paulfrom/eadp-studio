@@ -12,7 +12,11 @@ export type PanelProps = PropsRuntime<'main'> & PropsRenderFactories & PropsRend
 
 /** Project navigation owns only local selection; Workspace remains authoritative. */
 export function ShellPanel(props: PanelProps) {
-  const snapshot = useSyncExternalStore(props.workspaces.list.subscribe, props.workspaces.list.getSnapshot)
+  // Arrow wrappers keep the upstream model as `this`; bare method refs would lose it.
+  const snapshot = useSyncExternalStore(
+    listener => props.workspaces.list.subscribe(listener),
+    () => props.workspaces.list.getSnapshot(),
+  )
   const [projectId, setProjectId] = useState<string>()
   const project = snapshot.items.find(item => item.workspaceId === projectId)
   const [tab, setTab] = useState<Tab>('requirements')
