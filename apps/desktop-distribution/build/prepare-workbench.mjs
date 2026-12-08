@@ -45,10 +45,14 @@ export async function stageWorkbench() {
     await mkdir(path.dirname(target), { recursive: true })
     await writeFile(target, addition.source)
   }
+  // Several maintained modules edit the same upstream file; compose them in registration order
+  // instead of letting the last writer replace the others' anchored changes.
+  const edited = new Map()
   for (const edit of WORKBENCH_EDITS) {
-    const source = await readFile(path.join(upstream, edit.file), 'utf8')
-    await writeFile(path.join(workbenchTree, edit.file), edit.apply(source))
+    const source = edited.get(edit.file) ?? await readFile(path.join(upstream, edit.file), 'utf8')
+    edited.set(edit.file, edit.apply(source))
   }
+  for (const [file, source] of edited) await writeFile(path.join(workbenchTree, file), source)
   const eadp = path.join(workbenchTree, 'packages/eadp')
   await mkdir(eadp, { recursive: true })
   for (const name of packages) {
@@ -68,15 +72,6 @@ export async function stageWorkbench() {
       await writeFile(path.join(destination, 'tsconfig.json'), JSON.stringify({ extends: '../../../tsconfig.base.json', compilerOptions: { rootDir: 'src', outDir: 'lib/types' }, include: ['src/**/*.ts'], references: [{ path: '../../../vendor/cordis' }, { path: '../../client/ui-slots' }, { path: '../../typert/protocol' }] }, null, 2))
       await writeFile(path.join(destination, 'tsconfig.client.json'), JSON.stringify({ extends: '../../../tsconfig.base.client.json', compilerOptions: { rootDir: 'src', outDir: 'lib/types', tsBuildInfoFile: 'lib/client.tsbuildinfo' }, include: ['src/**/*.ts'], references: [{ path: '../../../vendor/cordis' }, { path: '../../client/ui-slots' }, { path: '../../typert/protocol' }] }, null, 2))
       await writeFile(path.join(destination, 'tsdown.config.ts'), "export default { entry: ['lib/types/index.js'], outDir: 'lib', format: ['esm'], platform: 'node', fixedExtension: false, dts: false, clean: false }\n")
-    }
-    else if (name === 'eadp-proposals') {
-      // Host-only 共享库：无 client 面、cordis.patch 与 typert 产物，编译配置在装配时生成。
-      manifest.main = 'lib/index.js'; manifest.types = 'lib/types/index.d.ts'
-      manifest.exports = { '.': { types: './lib/types/index.d.ts', default: './lib/index.js' }, './package.json': './package.json' }
-      manifest.files = ['lib/index.js', 'lib/types/**/*.d.ts', 'lib/types/**/*.js', 'workbench-build.json']
-      delete manifest.scripts
-      await writeFile(path.join(destination, 'tsconfig.json'), JSON.stringify({ extends: '../../../tsconfig.base.json', compilerOptions: { rootDir: 'src', outDir: 'lib/types' }, include: ['src/host/**/*.ts'], references: [{ path: '../../../vendor/cordis' }, { path: '../eadp-contracts' }, { path: '../../core/agent' }] }, null, 2))
-      await writeFile(path.join(destination, 'tsdown.config.ts'), "export default { entry: ['lib/types/host/index.js'], outDir: 'lib', format: ['esm'], platform: 'node', fixedExtension: false, dts: false, clean: false }\n")
     } else {
       const dependencies = await json(path.join(source, 'build/dependencies.json'))
       const official = Object.fromEntries(dependencies.map(name => [name, 'workspace:*']))
@@ -117,14 +112,15 @@ export async function stageWorkbench() {
     const packageName = name === 'eadp-contracts' ? '@eadp/contracts' : `@eadp/${name.slice(5)}`
     const entry = name === 'eadp-contracts' ? 'src/index.ts' : 'src/host/index.ts'
     return [JSON.stringify(packageName) + ': ' + JSON.stringify([`./packages/eadp/${name}/${entry}`]) + ',',
-      ...(name === 'eadp-contracts' ? ['"@eadp/contracts/*": ["./packages/eadp/eadp-contracts/src/*"],'] : [])]
+      ...(name === 'eadp-contracts' ? ['"@eadp/contracts/*": ["./packages/eadp/eadp-contracts/src/*"],'] : []),
+      ...(name === 'eadp-shell' ? ['"@eadp/shell/client/ui": ["./packages/eadp/eadp-shell/src/client/ui.ts"],'] : [])]
   }).join('\n')
   if (base.split('"paths": {').length !== 2) throw new Error('Source paths anchor mismatch')
   await writeFile(path.join(workbenchTree, 'tsconfig.base.json'), base.replace('"paths": {', '"paths": {\n' + aliases))
   for (const face of ['host', 'client']) {
     const source = await readFile(path.join(upstream, `tsconfig.${face}.json`), 'utf8')
     if (source.split('"references": [').length !== 2) throw new Error(`Source ${face} references anchor mismatch`)
-    const refs = packages.filter(name => face === 'host' || name !== 'eadp-proposals').map(name => ({ path: `./packages/eadp/${name}/${name === 'eadp-contracts' || name === 'eadp-proposals' ? 'tsconfig.json' : `tsconfig.${face}.json`}` }))
+    const refs = packages.map(name => ({ path: `./packages/eadp/${name}/${name === 'eadp-contracts' ? face === 'host' ? 'tsconfig.json' : 'tsconfig.client.json' : `tsconfig.${face}.json`}` }))
     await writeFile(path.join(workbenchTree, `tsconfig.${face}.json`), source.replace('"references": [', '"references": [\n' + refs.map(ref => JSON.stringify(ref) + ',').join('\n')))
   }
   console.log('Local workbench source staged; no desktop or runtime started.')
@@ -161,17 +157,16 @@ function command(args, cwd = workbenchTree) {
 /** Host compilation and generated Remote descriptors precede Client compilation. */
 export async function buildWorkbench() {
   command(['install', '--no-frozen-lockfile'])
-  command(['exec', 'tsc', '-b', ...packages.map(name => `packages/eadp/${name}/${name === 'eadp-contracts' || name === 'eadp-proposals' ? 'tsconfig.json' : 'tsconfig.host.json'}`)])
+  command(['exec', 'tsc', '-b', ...packages.map(name => `packages/eadp/${name}/${name === 'eadp-contracts' ? 'tsconfig.json' : 'tsconfig.host.json'}`)])
   command(['exec', 'tsx', path.join(root, 'apps/desktop-distribution/build/workbench-typert.ts'), workbenchTree])
-  command(['exec', 'tsc', '-b', ...packages.filter(name => name !== 'eadp-proposals').map(name => `packages/eadp/${name}/tsconfig.client.json`)])
+  command(['exec', 'tsc', '-b', ...packages.map(name => `packages/eadp/${name}/tsconfig.client.json`)])
   for (const name of packages) {
     const cwd = path.join(workbenchTree, 'packages/eadp', name)
-    const libraryPackage = name === 'eadp-contracts' || name === 'eadp-proposals'
-    command(['exec', 'tsc', '--noEmit', '-p', libraryPackage ? 'tsconfig.json' : 'tsconfig.host.json'], cwd)
-    if (!libraryPackage) command(['exec', 'tsc', '--noEmit', '-p', 'tsconfig.client.json'], cwd)
-    if (libraryPackage) command(['exec', 'tsdown', '--config-loader', 'native'], cwd)
+    command(['exec', 'tsc', '--noEmit', '-p', name === 'eadp-contracts' ? 'tsconfig.json' : 'tsconfig.host.json'], cwd)
+    command(['exec', 'tsc', '--noEmit', '-p', 'tsconfig.client.json'], cwd)
+    if (name === 'eadp-contracts') command(['exec', 'tsdown', '--config-loader', 'native'], cwd)
     else for (const face of ['host', 'client']) command(['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', face], cwd)
-    for (const artifact of libraryPackage ? ['lib/index.js'] : ['lib/index.js', 'lib/client.js']) {
+    for (const artifact of name === 'eadp-contracts' ? ['lib/index.js'] : ['lib/index.js', 'lib/client.js']) {
       const bytes = await readFile(path.join(cwd, artifact), 'utf8')
       if (!bytes.trim()) throw new Error(`Empty build artifact: ${name}/${artifact}`)
       if (artifact === 'lib/client.js' && /require\(["'](?:@eadp\/|@deepseek-ai\/dsh-typert-protocol["'])/.test(bytes)) throw new Error(`Unbundled product import: ${name}/${artifact}`)
@@ -182,7 +177,7 @@ export async function buildWorkbench() {
   await rm(packedWorkbenchDirectory, { recursive: true, force: true })
   await mkdir(packedWorkbenchDirectory, { recursive: true })
   for (const name of packages) runPnpm('pack', path.join(workbenchTree, 'packages/eadp', name))
-  console.log(`Packed the six Workbench packages into ${packedWorkbenchDirectory}`)
+  console.log(`Packed the five Workbench packages into ${packedWorkbenchDirectory}`)
 }
 
 export const workbenchStagingPaths = [...new Set([
@@ -191,12 +186,11 @@ export const workbenchStagingPaths = [...new Set([
   'tsconfig.host.json', 'tsconfig.client.json', 'tsconfig.base.json',
   ...packages.flatMap(name => [
     `packages/eadp/${name}/src`, `packages/eadp/${name}/package.json`,
-    ...(name === 'eadp-proposals'
-      ? []
-      : name === 'eadp-contracts'
-        ? [`packages/eadp/${name}/tsconfig.json`, `packages/eadp/${name}/tsconfig.client.json`, `packages/eadp/${name}/tsdown.config.ts`]
-        : [`packages/eadp/${name}/cordis.patch.yml`, `packages/eadp/${name}/tsconfig.json`, `packages/eadp/${name}/tsconfig.host.json`, `packages/eadp/${name}/tsconfig.client.json`, `packages/eadp/${name}/tsdown.config.ts`]),
-    ...(name === 'eadp-prototype' ? [`packages/eadp/${name}/assets`] : []),
+    ...(name === 'eadp-contracts'
+      ? [`packages/eadp/${name}/tsconfig.json`, `packages/eadp/${name}/tsconfig.client.json`, `packages/eadp/${name}/tsdown.config.ts`]
+      : [`packages/eadp/${name}/cordis.patch.yml`, `packages/eadp/${name}/tsconfig.json`, `packages/eadp/${name}/tsconfig.host.json`, `packages/eadp/${name}/tsconfig.client.json`, `packages/eadp/${name}/tsdown.config.ts`]),
+    // The archive is a build output, while staging owns only the verified template inputs.
+    ...(name === 'eadp-prototype' ? [`packages/eadp/${name}/assets/prototype-template`, `packages/eadp/${name}/assets/prototype-template.manifest.json`] : []),
     ...(name === 'eadp-knowledge' ? [`packages/eadp/${name}/resources`] : []),
   ]),
 ])]

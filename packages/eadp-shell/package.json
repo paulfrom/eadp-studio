@@ -23,7 +23,15 @@
       "types": "./lib/typert.remote-client.d.ts",
       "default": "./lib/typert.remote-client.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./client/ui": {
+      "types": "./lib/types/client/ui.d.ts",
+      "default": "./lib/types/client/ui.js"
+    },
+    "./client/document-editor": {
+      "types": "./lib/types/client/document-editor/index.d.ts",
+      "default": "./lib/types/client/document-editor/index.js"
+    }
   },
   "dsh": {
     "bundle": {
@@ -46,5 +54,19 @@
   ],
   "dependencies": {
     "@eadp/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@radix-ui/react-dropdown-menu": "^2.2.1",
+    "@lexical/code": "0.49.0",
+    "@lexical/history": "0.49.0",
+    "@lexical/link": "0.49.0",
+    "@lexical/list": "0.49.0",
+    "@lexical/markdown": "0.49.0",
+    "@lexical/react": "0.49.0",
+    "@lexical/rich-text": "0.49.0",
+    "@lexical/selection": "0.49.0",
+    "@lexical/table": "0.49.0",
+    "@lexical/utils": "0.49.0",
+    "lexical": "0.49.0"
   }
 }

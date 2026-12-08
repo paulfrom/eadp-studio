@@ -16,9 +16,6 @@
       "path": "../eadp-contracts"
     },
     {
-      "path": "../eadp-proposals"
-    },
-    {
       "path": "../../fs/fs"
     },
     {
@@ -32,6 +29,9 @@
     },
     {
       "path": "../../core/tools"
+    },
+    {
+      "path": "../eadp-knowledge/tsconfig.host.json"
     }
   ]
 }

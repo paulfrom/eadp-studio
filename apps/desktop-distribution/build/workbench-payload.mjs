@@ -5,7 +5,7 @@ import { readFile, readdir, lstat, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createPrototypeTemplateArchive } from './prototype-template-archive.mjs'
 
-export const WORKBENCH_PACKAGES = ['eadp-contracts', 'eadp-proposals', 'eadp-shell', 'eadp-requirements', 'eadp-prototype', 'eadp-knowledge']
+export const WORKBENCH_PACKAGES = ['eadp-contracts', 'eadp-shell', 'eadp-knowledge', 'eadp-requirements', 'eadp-prototype']
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const json = async filename => JSON.parse(await readFile(filename, 'utf8'))
 const exists = async filename => stat(filename).then(() => true, error => {
@@ -52,6 +52,28 @@ async function verifyFiles(root, files) {
   return seen
 }
 
+/**
+ * Package code files the Desktop runtime omission policy drops: declarations and source maps under `lib/`.
+ * The policy itself lives in `apps/desktop/scripts/runtime-file-policy.ts`; templates and knowledge
+ * resources are release payload and stay verified byte for byte.
+ */
+const runtimeOmittedFile = filename => filename.startsWith('lib/')
+  && (/\.d\.[cm]?ts$/u.test(filename) || /\.(?:[cm]?[jt]s|css)\.map$/u.test(filename))
+
+/**
+ * Verify a receipt against the installed runtime tree, where declarations and source maps are dropped.
+ * Any other absent or altered file still fails, and an omitted file that survived fails as well.
+ */
+async function verifyInstalledFiles(root, files) {
+  const shipped = []
+  for (const file of files) {
+    if (runtimeOmittedFile(file.path)) {
+      if (await exists(path.join(root, file.path))) throw new Error(`Installed runtime kept an omitted payload file: ${file.path}`)
+    } else shipped.push(file)
+  }
+  return verifyFiles(root, shipped)
+}
+
 async function templateEntries(repo) {
   const root = path.join(repo, 'packages/eadp-prototype/assets')
   const manifest = await json(path.join(root, 'prototype-template.manifest.json'))
@@ -70,7 +92,7 @@ export async function workbenchSourceDigest(repo) {
         for (const file of await inventory(path.join(repo, directory, child))) await add(`${directory}/${child}/${file.path}`)
       }
     }
-    if (name !== 'eadp-contracts' && name !== 'eadp-proposals') await add(`${directory}/cordis.patch.yml`)
+    if (name !== 'eadp-contracts') await add(`${directory}/cordis.patch.yml`)
   }
   await add('packages/eadp-prototype/assets/prototype-template.manifest.json')
   for (const filename of await templateEntries(repo)) await add(`packages/eadp-prototype/assets/prototype-template/${filename}`)
@@ -79,9 +101,11 @@ export async function workbenchSourceDigest(repo) {
 }
 
 async function verifyWorkbenchPackageFiles(packageRoot, name) {
-  const artifacts = name === 'eadp-contracts' || name === 'eadp-proposals'
+  const artifacts = name === 'eadp-contracts'
     ? ['lib/index.js']
     : ['lib/index.js', 'lib/client.js', 'lib/typert.host.js', 'lib/typert.remote-client.js']
+  // 本地查找索引在工作线程内运行，入口必须随包发行，否则插件启动即失去索引能力。
+  if (name === 'eadp-knowledge') artifacts.push('lib/index-worker.js')
   for (const filename of artifacts) {
     if ((await readFile(path.join(packageRoot, filename))).length === 0) throw new Error(`Empty Workbench payload: ${name}/${filename}`)
   }
@@ -112,15 +136,15 @@ export async function recordWorkbenchBuild(tree, repo) {
     await verifyWorkbenchPackageFiles(packageRoot, name)
     const files = []
     const libraryFiles = (await inventory(path.join(packageRoot, 'lib'))).filter(file => {
-      if (name === 'eadp-contracts' || name === 'eadp-proposals') return file.path === 'index.js' || /^types\/.*\.(?:d\.ts|js)(?:\.map)?$/.test(file.path)
-      return ['index.js', 'client.js', 'typert.host.js', 'typert.host.d.ts', 'typert.remote-client.js', 'typert.remote-client.d.ts'].includes(file.path) || /^types\/.*\.(?:d\.ts|js)$/.test(file.path)
+      if (name === 'eadp-contracts') return file.path === 'index.js' || /^types\/.*\.(?:d\.ts|js)(?:\.map)?$/.test(file.path)
+      return ['index.js', 'client.js', 'convert-worker.js', 'index-worker.js', 'typert.host.js', 'typert.host.d.ts', 'typert.remote-client.js', 'typert.remote-client.d.ts'].includes(file.path) || /^types\/.*\.(?:d\.ts|js)$/.test(file.path)
     })
     files.push(...libraryFiles.map(file => ({ ...file, path: `lib/${file.path}` })))
     for (const directory of ['assets', 'resources']) {
       if (!await exists(path.join(packageRoot, directory))) continue
       files.push(...(await inventory(path.join(packageRoot, directory))).map(file => ({ ...file, path: `${directory}/${file.path}` })))
     }
-    if (name !== 'eadp-contracts' && name !== 'eadp-proposals') {
+    if (name !== 'eadp-contracts') {
       const bytes = await readFile(path.join(packageRoot, 'cordis.patch.yml'))
       files.push({ path: 'cordis.patch.yml', bytes: bytes.length, sha256: hash(bytes) })
     }
@@ -160,7 +184,7 @@ export async function verifyWorkbenchDistribution(dshRoot, runtimeRoot, repo) {
     await verifyWorkbenchPackageFiles(packageRoot, name)
     const receipt = await json(path.join(packageRoot, 'workbench-build.json'))
     if (receipt.schemaVersion !== 1 || receipt.sourceDigest !== sourceDigest) throw new Error(`${name} distribution was built from different product source.`)
-    await verifyFiles(packageRoot, receipt.files)
+    await verifyInstalledFiles(packageRoot, receipt.files)
     if (name !== 'eadp-contracts') {
       const require = createRequire(path.join(packageRoot, 'package.json'))
       const contracts = require.resolve('@eadp/contracts')

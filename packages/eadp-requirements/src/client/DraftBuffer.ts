@@ -1,5 +1,10 @@
 import type { RequirementDocument } from '@eadp/contracts'
 
+/** Why the panel must show a message; Host text stays verbatim in `message`. */
+export type DraftError =
+  | { code: 'retained' }
+  | { code: 'failed'; message: string }
+
 /** One editor's unpersisted input and its last acknowledged file version. */
 export interface DraftSnapshot {
   text: string
@@ -8,11 +13,21 @@ export interface DraftSnapshot {
   saving: boolean
   composing: boolean
   applying: boolean
-  error: string
+  error: DraftError | null
+  recovery: PersistedDraft | null
+  recoveryLoading: boolean
+  persistenceError: string | null
   external: RequirementDocument | null | undefined
 }
+/** Durable input is separate from the acknowledged file. */
+export interface PersistedDraft { text: string; baseVersion: string | null }
+export interface DraftPersistence { read(): Promise<PersistedDraft | null>; save(draft: PersistedDraft | null): Promise<void> }
 export interface PreparedWrite { text: string; version: string | null; revision: number }
 export type SaveDraft = (text: string, version: string | null) => Promise<RequirementDocument>
+
+function failure(error: unknown): DraftError {
+  return { code: 'failed', message: error instanceof Error ? error.message : String(error) }
+}
 
 /** Serializes versioned saves without replacing input entered during a request. */
 export class DraftBuffer {
@@ -21,24 +36,63 @@ export class DraftBuffer {
   private savedText: string
   private timer: ReturnType<typeof setTimeout> | undefined
   private pending: Promise<boolean> | undefined
+  private persistenceQueue: Promise<void> = Promise.resolve()
+  private recoveryReadFailed = false
   private readonly listeners = new Set<() => void>()
 
-  constructor(document: RequirementDocument | null, private readonly save: SaveDraft, private readonly read: () => Promise<RequirementDocument | null>, private readonly delay = 800) {
+  constructor(document: RequirementDocument | null, private readonly save: SaveDraft, private readonly read: () => Promise<RequirementDocument | null>, private readonly delay = 800, private readonly persistence?: DraftPersistence) {
     this.savedText = document?.text ?? ''
-    this.snapshot = { text: this.savedText, version: document?.version ?? null, dirty: false, saving: false, composing: false, applying: false, error: '', external: undefined }
+    this.snapshot = { text: this.savedText, version: document?.version ?? null, dirty: false, saving: false, composing: false, applying: false, error: null, external: undefined, recovery: null, recoveryLoading: !!persistence, persistenceError: null }
+    if (persistence) void this.loadRecovery()
   }
   getSnapshot = (): DraftSnapshot => this.snapshot
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   private publish(next: DraftSnapshot): void { this.snapshot = next; for (const listener of this.listeners) listener() }
+  private async loadRecovery(): Promise<void> {
+    try {
+      const recovery = await this.persistence!.read()
+      this.publish({ ...this.snapshot, recoveryLoading: false, recovery: recovery && recovery.text !== this.savedText ? recovery : null })
+      // A crash may occur after the file write but before clearing its draft.
+      // Remove only a record already equal to the acknowledged file content.
+      if (!this.snapshot.recovery) this.persist()
+    } catch (error) { this.recoveryReadFailed = true; this.publish({ ...this.snapshot, recoveryLoading: false, persistenceError: String(error) }) }
+  }
+  /** Serialize draft writes and clears so an acknowledgement cannot delete later input. */
+  private persist(): void {
+    if (!this.persistence || this.recoveryReadFailed || this.snapshot.recoveryLoading || this.snapshot.recovery) return
+    const draft = this.snapshot.dirty ? { text: this.snapshot.text, baseVersion: this.snapshot.version } : null
+    this.persistenceQueue = this.persistenceQueue.catch(() => undefined).then(async () => { await this.persistence!.save(draft); this.publish({ ...this.snapshot, persistenceError: null }) }).catch(error => { this.publish({ ...this.snapshot, persistenceError: String(error) }) })
+  }
+  recoverDraft(): void {
+    if (!this.snapshot.recovery || this.snapshot.saving || this.snapshot.applying || this.snapshot.composing) return
+    this.cancelTimer()
+    const recovery = this.snapshot.recovery
+    this.revision += 1
+    this.publish({ ...this.snapshot, text: recovery.text, version: recovery.baseVersion, dirty: recovery.text !== this.savedText, recovery: null, error: null })
+    this.persist()
+  }
+  discardRecovery(): void {
+    if (!this.snapshot.recovery) return
+    this.publish({ ...this.snapshot, recovery: null })
+    this.persist()
+    this.schedule()
+  }
+  /** Explicit abandonment clears durable input after all queued writes settle. */
+  async discardPersisted(): Promise<void> {
+    this.cancelTimer()
+    await this.persistenceQueue
+    await this.persistence?.save(null)
+  }
   private cancelTimer(): void { if (this.timer !== undefined) clearTimeout(this.timer); this.timer = undefined }
   private schedule(): void {
     this.cancelTimer()
-    if (this.snapshot.dirty && !this.snapshot.applying && !this.snapshot.composing && this.snapshot.external === undefined) this.timer = setTimeout(() => { void this.flush() }, this.delay)
+    if (this.snapshot.dirty && !this.snapshot.recoveryLoading && !this.snapshot.recovery && !this.snapshot.applying && !this.snapshot.composing && this.snapshot.external === undefined) this.timer = setTimeout(() => { void this.flush() }, this.delay)
   }
-  reportError(error: string): void { this.publish({ ...this.snapshot, error }) }
+  reportError(message: string): void { this.publish({ ...this.snapshot, error: { code: 'failed', message } }) }
   edit(text: string): void {
     this.revision += 1
-    this.publish({ ...this.snapshot, text, dirty: text !== this.savedText, error: '' })
+    this.publish({ ...this.snapshot, text, dirty: text !== this.savedText, error: null })
+    this.persist()
     this.schedule()
   }
   compose(composing: boolean): void {
@@ -57,37 +111,45 @@ export class DraftBuffer {
   }
   private accept(document: RequirementDocument | null): void {
     this.savedText = document?.text ?? ''
-    this.publish({ ...this.snapshot, text: this.savedText, version: document?.version ?? null, dirty: false, error: '', external: undefined })
+    this.publish({ ...this.snapshot, text: this.savedText, version: document?.version ?? null, dirty: false, error: null, external: undefined })
   }
   /** User explicitly chooses the observed disk content; no write is performed. */
   loadExternal(): void {
     if (this.snapshot.external === undefined || this.snapshot.applying || this.snapshot.composing || this.snapshot.saving) return
     this.accept(this.snapshot.external)
+    this.persist()
   }
   /** Keep input against the observed version; a later save still checks that version. */
   keepDraft(): void {
     if (this.snapshot.external === undefined || this.snapshot.applying || this.snapshot.composing || this.snapshot.saving) return
     const external = this.snapshot.external
-    // A removed requirement is not silently recreated by an update save.
-    if (!external) { this.publish({ ...this.snapshot, error: '文件已被删除，请保留输入并重新创建文件。' }); return }
+    // A removed requirement is recreated only through the explicit recreate action.
+    if (!external) return
     this.savedText = external.text
-    this.publish({ ...this.snapshot, version: external.version, dirty: this.snapshot.text !== external.text, external: undefined, error: '' })
+    this.publish({ ...this.snapshot, version: external.version, dirty: this.snapshot.text !== external.text, external: undefined, error: null })
+    this.persist()
     this.schedule()
   }
+  /** Save now; joins an in-flight write and debounces the retry when input arrives mid-write. */
   flush = async (): Promise<boolean> => {
     this.cancelTimer()
-    if (this.snapshot.applying || this.snapshot.composing || this.snapshot.external !== undefined) return false
-    if (this.pending) { const ok = await this.pending; return ok ? this.flush() : false }
+    // Unchosen recovered input remains durable; browsing another file does not discard it.
+    if (this.snapshot.recovery && !this.snapshot.dirty) return true
+    if (this.snapshot.recoveryLoading || this.snapshot.recovery || this.snapshot.applying || this.snapshot.composing || this.snapshot.external !== undefined) return false
+    if (this.pending) return this.pending
     if (!this.snapshot.dirty) return true
-    this.pending = this.write()
-    const ok = await this.pending
-    this.pending = undefined
-    if (!ok || this.snapshot.applying || this.snapshot.composing || this.snapshot.external !== undefined) return false
-    return this.snapshot.dirty ? this.flush() : !this.snapshot.saving
+    this.pending = this.write().then(ok => {
+      if (!ok) return false
+      // Input received during the write keeps the buffer dirty; retry through the
+      // normal debounce instead of writing again immediately.
+      if (this.snapshot.dirty) { this.schedule(); return false }
+      return true
+    }).finally(() => { this.pending = undefined })
+    return this.pending
   }
   /** Pause automatic writes before waiting, then require unchanged clean input. */
   async prepareWrite(): Promise<PreparedWrite | undefined> {
-    if (this.snapshot.applying) return undefined
+    if (this.snapshot.recoveryLoading || this.snapshot.recovery || this.snapshot.applying) return undefined
     const revision = this.revision
     this.cancelTimer()
     this.publish({ ...this.snapshot, applying: true })
@@ -109,7 +171,8 @@ export class DraftBuffer {
     this.savedText = document.text
     this.publish({ ...this.snapshot, text, version: document.version, dirty: text !== document.text,
       external: external?.version === document.version ? undefined : external,
-      error: changed ? '提案已写入磁盘，应用期间输入已保留为草稿。' : '' })
+      error: changed ? { code: 'retained' } : null })
+    this.persist()
   }
   /** Resume automatic saving only after the explicit write has settled. */
   finishWrite(): void {
@@ -129,7 +192,7 @@ export class DraftBuffer {
   private async write(save: SaveDraft = this.save): Promise<boolean> {
     const text = this.snapshot.text
     const version = this.snapshot.version
-    this.publish({ ...this.snapshot, saving: true, error: '' })
+    this.publish({ ...this.snapshot, saving: true, error: null })
     try {
       let saved: RequirementDocument
       try { saved = await save(text, version) }
@@ -138,18 +201,26 @@ export class DraftBuffer {
         const observed = await this.read().catch(() => undefined)
         if (observed && observed.text === text) saved = observed
         else {
-          this.publish({ ...this.snapshot, saving: false, error: error instanceof Error ? error.message : String(error) })
+          // Synchronize the observed disk state first, then surface the failure: the
+          // panel must show both the conflict and the Host error.
+          this.publish({ ...this.snapshot, saving: false })
           if (observed !== undefined) this.receive(observed)
+          this.publish({ ...this.snapshot, error: failure(error) })
           return false
         }
       }
       this.savedText = saved.text
-      this.publish({ ...this.snapshot, version: saved.version, dirty: this.snapshot.text !== saved.text, saving: false, error: '', external: undefined })
+      this.publish({ ...this.snapshot, version: saved.version, dirty: this.snapshot.text !== saved.text, saving: false, error: null, external: undefined })
+      this.persist()
       return true
     } catch (error) {
-      this.publish({ ...this.snapshot, saving: false, error: error instanceof Error ? error.message : String(error) })
+      this.publish({ ...this.snapshot, saving: false, error: failure(error) })
       return false
     }
   }
-  dispose(): void { this.cancelTimer(); this.listeners.clear() }
+  dispose(): void {
+    this.cancelTimer()
+    this.snapshot = { ...this.snapshot, composing: false }
+    this.listeners.clear()
+  }
 }

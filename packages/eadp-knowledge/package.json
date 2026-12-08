@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "\u77e5\u8bc6\u5e93\u5de5\u4f5c\u53f0\u63d2\u4ef6",
+  "description": "知识库工作台插件",
   "main": "lib/index.js",
   "types": "lib/types/host/index.d.ts",
   "exports": {
@@ -42,6 +42,8 @@
     "cordis.patch.yml",
     "lib/index.js",
     "lib/client.js",
+    "lib/convert-worker.js",
+    "lib/index-worker.js",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.js",
     "lib/typert.host.js",
@@ -52,10 +54,20 @@
   ],
   "dependencies": {
     "@eadp/contracts": "workspace:*",
-    "@eadp/proposals": "workspace:*"
+    "@eadp/shell": "workspace:*",
+    "@joplin/turndown-plugin-gfm": "1.0.67",
+    "exceljs": "4.4.0",
+    "fast-xml-parser": "5.11.1",
+    "jszip": "3.10.1",
+    "mammoth": "1.13.0",
+    "mdast-util-from-markdown": "2.0.3",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0",
+    "pdfjs-dist": "6.3.289",
+    "turndown": "7.2.4"
   },
   "devDependencies": {
-    "react": "^18.2.0",
-    "@types/react": "~18.3.1"
+    "@types/react": "~18.3.1",
+    "react": "^18.2.0"
   }
 }
